@@ -12,7 +12,7 @@ params$manual_k0 <- 8
 params$manual_final_k <- 8
 params$alpha_selection_mode <- "automatic"
 params$alpha_criterion <- "paper_absolute"
-params$alpha_step <- 0.3
+params$alpha_step <- 0.001
 params$manual_alpha <- 0.1
 params$map_palette <- "sobria"
 params$save_distances <- TRUE

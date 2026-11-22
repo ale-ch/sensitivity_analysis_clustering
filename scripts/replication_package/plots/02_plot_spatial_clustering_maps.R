@@ -95,7 +95,7 @@ casi <- data.frame(
 casi$pannello <- c("alpha = 0",
                    paste0("alpha ", if (params$alpha_selection_mode == "automatic") "optimal" else "scelto",
                           " a K0=", K0, ": ", format(optimal_alpha, digits = 5)),
-                   "alpha = 0.10", "alpha = 1")
+                   paste("alpha = ", format(optimal_alpha, digits = 5)), "alpha = 1")
 casi$K <- K
 casi$K0_scelta_alpha <- K0
 casi$criterio_alpha <- params$alpha_criterion

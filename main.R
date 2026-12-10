@@ -28,7 +28,16 @@ source(file.path(base_path, "scripts/02_data_preparation.R"))
 source(file.path(base_path, "scripts/03_params_optim.R"))
 source(file.path(base_path, "scripts/04_plots_setup.R"))
 
+#source(file.path(base_path, "scripts/plots/01_plot_hyperparameter_diagnostics.R"))
+#source(file.path(base_path, "scripts/plots/02_plot_spatial_clustering_maps.R"))
+#source(file.path(base_path, "scripts/plots/03_plot_ari_stability_heatmaps.R"))
+#source(file.path(base_path, "scripts/plots/04_plot_exploratory_eda.R"))
+
+
 source(file.path(base_path, "scripts/plots/01_plot_hyperparameter_diagnostics.R"))
 source(file.path(base_path, "scripts/plots/02_plot_spatial_clustering_maps.R"))
 source(file.path(base_path, "scripts/plots/03_plot_ari_stability_heatmaps.R"))
 source(file.path(base_path, "scripts/plots/04_plot_exploratory_eda.R"))
+
+source(file.path(base_path, "scripts/05_revision_diagnostics.R"))
+

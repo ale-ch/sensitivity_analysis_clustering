@@ -1,8 +1,9 @@
-# Assign by row ID: joining by municipality code alone would multiply duplicate rows.
-
+# Translate area parameter for English publication titles
+area_en <- ifelse(params$area == "Lombardia", "Lombardy",
+                  ifelse(params$area == "Italia", "Italy", params$area))
 
 # Exact assignment across K clusters (up to 15) using dynamic programming.
-# This function is used only for map colors and does not change any clustering.
+# Used solely to harmonize map colors without altering clustering assignments.
 abbina_colori <- function(riferimento, altra, k = 8L) {
   tab <- table(factor(riferimento, levels = seq_len(k)),
                factor(altra, levels = seq_len(k)))
@@ -33,69 +34,22 @@ abbina_colori <- function(riferimento, altra, k = 8L) {
   list(etichette = unname(mappa[altra]), mappa = mappa)
 }
 
-partizioni_colori <- partizioni[c("id_osservazione", "LAU_Code")]
-abbinamenti <- list()
-for (i in seq_len(nrow(casi))) {
-  nm <- casi$caso[i]
-  if (nm == "optimal_alpha") {
-    ab <- list(etichette = partizioni[[nm]], mappa = seq_len(K))
-  } else ab <- abbina_colori(partizioni$optimal_alpha, partizioni[[nm]], K)
-  partizioni_colori[[nm]] <- ab$etichette
-  abbinamenti[[nm]] <- data.frame(caso = nm,
-                                  etichetta_originale = seq_len(K), etichetta_colore = ab$mappa)
-  # Verifica che la rietichettatura sia una permutazione uno a uno.
-  stopifnot(setequal(ab$mappa, seq_len(K)))
-}
-abbinamenti <- dplyr::bind_rows(abbinamenti)
-
-# Assign by row ID: joining by municipality code alone would multiply duplicate rows.
-Data_clusters <- DPCM_red2
-for (nm in casi$caso) {
-  Data_clusters[[paste0(nm, "_originale")]] <- partizioni[[nm]]
-  Data_clusters[[nm]] <- partizioni_colori[[nm]]
-}
-if (study_area == "Lombardia" && !include_milan) {
-  Milano <- DPCM_prima_Milano %>% filter(LAU_Code == "015146")
-  stopifnot(nrow(Milano) >= 1L)
-  Milano$id_osservazione <- n + seq_len(nrow(Milano))
-  for (nm in casi$caso) {
-    Milano[[paste0(nm, "_originale")]] <- K + 1L
-    Milano[[nm]] <- K + 1L
-  }
-  Milano$D0_P_Kfinale <- Milano$D0D1_P_Kfinale <-
-    Milano$D0D1_P_Kfinale_alpha010 <- K + 1L
-  Milano$D0_P8 <- Milano$D0D1_P8 <- Milano$D0D1_P8_alpha010 <- 9L
-  Data_clusters <- dplyr::bind_rows(Data_clusters, Milano)
-}
-
-
-milano_fuori_stima <- study_area == "Lombardia" && !include_milan
-n_colori <- K + as.integer(milano_fuori_stima)
-available_palettes <- list(
-  sobria = c("#3475AB", "#E18B3C", "#3E9378", "#A56DA5",
-             "#B9474E", "#60A4AD", "#A28E3D", "#5F6572",
-             "#7B899E", "#B2A181", "#7F8B62", "#977D87", "#759593", "#A37958", "#5F7992"),
-  pastello = c("#8BA9C4", "#D4AA84", "#9BB7A6", "#BAA7C4",
-               "#C99196", "#94B9BC", "#C3B984", "#A6ABB3",
-               "#A3B2C6", "#C8B99B", "#AFB995", "#C3A8B2", "#AAC5C2", "#C6AB91", "#94AFC4"))
-multi_k_palette <- setNames(available_palettes[[params$map_palette]], as.character(1:15))
-cluster_palette <- unname(multi_k_palette[as.character(seq_len(K))])
-if (milano_fuori_stima) cluster_palette <- c(cluster_palette, "#14212B")
-cluster_palette <- setNames(cluster_palette,
-                            as.character(seq_len(n_colori)))
-legenda_cluster <- paste("C", seq_len(n_colori), sep = "")
-if (milano_fuori_stima) legenda_cluster[K + 1L] <- paste0("C", K + 1L, ": Milano fuori stima")
-nomi_pannelli <- setNames(casi$pannello, casi$caso)
-
-
+# ==============================================================================
+# 1. Define Reference Alpha Specifications & Trees
+# ==============================================================================
 casi <- data.frame(
   caso = c("alpha0", "optimal_alpha", "alpha010", "alpha1"),
-  alpha = c(0, optimal_alpha, params$manual_alpha , 1),
-  stringsAsFactors = FALSE)
-casi$pannello <- c("alpha = 0",
-                   paste0("alpha ", if (params$alpha_selection_mode == "automatic") "optimal" else "scelto",
-                          " a K0=", K0, ": ", format(optimal_alpha, digits = 5)),
-                   paste("alpha = ", format(optimal_alpha, digits = 5)), "alpha = 1")
+  alpha = c(0, optimal_alpha, params$manual_alpha, 1),
+  stringsAsFactors = FALSE
+)
+casi$pannello <- c(
+  "\u03b1 = 0 (Socio-economic only)",
+  paste0("\u03b1* = ", format(optimal_alpha, digits = 4), " (",
+         ifelse(params$alpha_selection_mode == "automatic", "Optimal", "Selected"),
+         " at K0 = ", K0, ")"),
+  paste0("\u03b1 = ", format(params$manual_alpha, nsmall = 2), " (Reference)"),
+  "\u03b1 = 1 (Spatial only)"
+)
 casi$K <- K
 casi$K0_scelta_alpha <- K0
 casi$criterio_alpha <- params$alpha_criterion
@@ -104,73 +58,145 @@ alberi <- vector("list", nrow(casi))
 names(alberi) <- casi$caso
 partizioni <- data.frame(id_osservazione = seq_len(n),
                          LAU_Code = as.character(DPCM_red2$LAU_Code))
+
 for (i in seq_len(nrow(casi))) {
-  # Riutilizza l'albero gia stimato al passaggio 3, quando l'alpha coincide.
   alberi[[i]] <- if (abs(casi$alpha[i] - optimal_alpha) < 1e-15) {
     tree_alpha_scelto
-  } else hclustgeo(D0_std, D1_std, alpha = casi$alpha[i], wt = rep(1/n, n))
+  } else {
+    hclustgeo(D0_std, D1_std, alpha = casi$alpha[i], wt = rep(1/n, n))
+  }
   partizioni[[casi$caso[i]]] <- cutree(alberi[[i]], K)
   stopifnot(length(unique(partizioni[[casi$caso[i]]])) == K)
 }
-treeD0D1 <- alberi$optimal_alpha
+
+treeD0D1          <- alberi$optimal_alpha
 treeD0D1_alpha010 <- alberi$alpha010
-treeD0D1_alpha0 <- alberi$alpha0
-treeD0D1_alpha1 <- alberi$alpha1
-# Campi principali: K finale; campi storici _P8: realmente otto gruppi.
-DPCM_red2$D0_P_Kfinale <- partizioni$alpha0
-DPCM_red2$D0D1_P_Kfinale <- partizioni$optimal_alpha
+treeD0D1_alpha0   <- alberi$alpha0
+treeD0D1_alpha1   <- alberi$alpha1
+
+DPCM_red2$D0_P_Kfinale          <- partizioni$alpha0
+DPCM_red2$D0D1_P_Kfinale        <- partizioni$optimal_alpha
 DPCM_red2$D0D1_P_Kfinale_alpha010 <- partizioni$alpha010
-DPCM_red2$D0_P8 <- cutree(tree_D0, 8L)
-DPCM_red2$D0D1_P8 <- cutree(treeD0D1, 8L)
-DPCM_red2$D0D1_P8_alpha010 <- cutree(treeD0D1_alpha010, 8L)
-stopifnot(length(unique(DPCM_red2$D0_P8)) == 8L,
-          length(unique(DPCM_red2$D0D1_P8)) == 8L)
+DPCM_red2$D0_P8                 <- cutree(tree_D0, 8L)
+DPCM_red2$D0D1_P8               <- cutree(treeD0D1, 8L)
+DPCM_red2$D0D1_P8_alpha010      <- cutree(treeD0D1_alpha010, 8L)
 
+# ==============================================================================
+# 2. Harmonize Colors & Assemble Spatial Dataframe
+# ==============================================================================
+partizioni_colori <- partizioni[c("id_osservazione", "LAU_Code")]
+abbinamenti <- list()
 
+for (i in seq_len(nrow(casi))) {
+  nm <- casi$caso[i]
+  ab <- if (nm == "optimal_alpha") {
+    list(etichette = partizioni[[nm]], mappa = seq_len(K))
+  } else {
+    abbina_colori(partizioni$optimal_alpha, partizioni[[nm]], K)
+  }
+  partizioni_colori[[nm]] <- ab$etichette
+  abbinamenti[[nm]] <- data.frame(caso = nm,
+                                  etichetta_originale = seq_len(K),
+                                  etichetta_colore = ab$mappa)
+  stopifnot(setequal(ab$mappa, seq_len(K)))
+}
+abbinamenti <- dplyr::bind_rows(abbinamenti)
 
+Data_clusters <- DPCM_red2
+for (nm in casi$caso) {
+  Data_clusters[[paste0(nm, "_originale")]] <- partizioni[[nm]]
+  Data_clusters[[nm]] <- partizioni_colori[[nm]]
+}
+
+milano_fuori_stima <- study_area == "Lombardia" && !include_milan
+if (milano_fuori_stima) {
+  Milano <- DPCM_prima_Milano %>% filter(LAU_Code == "015146")
+  stopifnot(nrow(Milano) >= 1L)
+  Milano$id_osservazione <- n + seq_len(nrow(Milano))
+  for (nm in casi$caso) {
+    Milano[[paste0(nm, "_originale")]] <- K + 1L
+    Milano[[nm]] <- K + 1L
+  }
+  Milano$D0_P_Kfinale <- Milano$D0D1_P_Kfinale <- Milano$D0D1_P_Kfinale_alpha010 <- K + 1L
+  Milano$D0_P8 <- Milano$D0D1_P8 <- Milano$D0D1_P8_alpha010 <- 9L
+  Data_clusters <- dplyr::bind_rows(Data_clusters, Milano)
+}
+
+n_colori <- K + as.integer(milano_fuori_stima)
+available_palettes <- list(
+  sobria = c("#3475AB", "#E18B3C", "#3E9378", "#A56DA5",
+             "#B9474E", "#60A4AD", "#A28E3D", "#5F6572",
+             "#7B899E", "#B2A181", "#7F8B62", "#977D87", "#759593", "#A37958", "#5F7992"),
+  pastello = c("#8BA9C4", "#D4AA84", "#9BB7A6", "#BAA7C4",
+               "#C99196", "#94B9BC", "#C3B984", "#A6ABB3",
+               "#A3B2C6", "#C8B99B", "#AFB995", "#C3A8B2", "#AAC5C2", "#C6AB91", "#94AFC4")
+)
+
+multi_k_palette <- setNames(available_palettes[[params$map_palette]], as.character(1:15))
+cluster_palette <- unname(multi_k_palette[as.character(seq_len(K))])
+if (milano_fuori_stima) cluster_palette <- c(cluster_palette, "#14212B")
+cluster_palette <- setNames(cluster_palette, as.character(seq_len(n_colori)))
+
+legenda_cluster <- paste0("C", seq_len(n_colori))
+if (milano_fuori_stima) legenda_cluster[K + 1L] <- paste0("C", K + 1L, ": Milan (excluded)")
+nomi_pannelli <- setNames(casi$pannello, casi$caso)
+
+# ==============================================================================
+# Plot 2A: Main 4-Panel Map (Alpha 0, Optimal, Reference, 1)
+# ==============================================================================
 Mappe <- Data_clusters %>%
   dplyr::select(id_osservazione, LAU_Code, all_of(casi$caso)) %>%
-  tidyr::pivot_longer(cols = all_of(casi$caso),
-                      names_to = "caso", values_to = "Cluster") %>%
+  tidyr::pivot_longer(cols = all_of(casi$caso), names_to = "caso", values_to = "Cluster") %>%
   mutate(Pannello = factor(unname(nomi_pannelli[caso]), levels = casi$pannello),
          Cluster = factor(Cluster, levels = seq_len(n_colori)))
 
-# Main 4-Panel Map (Alpha 0, Optimal, 0.10, 1)
+subtitle_4panel <- if (milano_fuori_stima) {
+  paste0("Partition size K* = ", K, " (Milan shown separately as C", K + 1L, ")")
+} else {
+  paste0("Partition size K* = ", K, " (all municipalities included in estimation)")
+}
+
 p_mappe <- ggplot(Mappe) +
   geom_sf(aes(fill = Cluster), linewidth = 0.045, colour = "#F5F3EF") +
   facet_wrap(~ Pannello, ncol = 2) +
   scale_fill_manual(values = cluster_palette, labels = legenda_cluster, drop = FALSE, name = "Cluster") +
-  labs(title = paste("Ward spaziale -", params$area),
-       # subtitle = paste(sottotitolo, "-", descrizione_criterio_alpha), x = "", y = "",
-       caption = "Colori abbinati alla partizione dell'alpha scelto; etichette native conservate.") +
-  theme_void(base_size = 11) +
-  theme(legend.position = "bottom", legend.key.height = grid::unit(0.4, "cm"),
-        strip.text = element_text(face = "bold", colour = "#183746", size = 12),
-        plot.title = element_text(face = "bold", colour = "#183746", size = 15),
-        plot.subtitle = element_text(colour = "#596772"),
-        plot.caption = element_text(colour = "#687580", hjust = 0),
-        plot.margin = margin(12, 12, 12, 12)) +
+  labs(
+    title = paste("Spatially Constrained Ward Clustering —", area_en),
+    subtitle = subtitle_4panel,
+    caption = "Note: Cluster colors are harmonized to the optimal \u03b1* partition via maximum overlap; native labels are preserved."
+  ) +
+  theme_void(base_size = 11.5) +
+  theme(
+    legend.position = "bottom",
+    legend.key.height = grid::unit(0.45, "cm"),
+    strip.text = element_text(face = "bold", colour = "#183746", size = 11.5, margin = margin(b = 6)),
+    plot.title = element_text(face = "bold", colour = "#183746", size = 15),
+    plot.subtitle = element_text(colour = "#4A5D68", margin = margin(b = 10)),
+    plot.caption = element_text(colour = "#687580", hjust = 0, size = 9, margin = margin(t = 8)),
+    plot.margin = margin(12, 12, 12, 12)
+  ) +
   guides(fill = guide_legend(nrow = 2, byrow = TRUE))
 
-ggsave(file.path(output_dir, "Mappe_quattro_alpha.png"), p_mappe, width = 13, height = 11, dpi = 200, bg = "white")
+ggsave(file.path(output_dir, "Mappe_quattro_alpha.png"),
+       p_mappe, width = 12, height = 10.5, dpi = 300, bg = "white")
 
-# 28-Panel Multi-K Map (K=2 to K=15)
-
-########
-
+# ==============================================================================
+# Plot 2B: 28-Panel Multi-K Map (K = 2 to K = 15)
+# ==============================================================================
 K_confronto <- 2:15
-Casi_multik <- data.frame(K = rep(K_confronto, each = 2L),
-                          caso = rep(c("alpha0", "optimal_alpha"), length(K_confronto)),
-                          alpha = rep(c(0, optimal_alpha), length(K_confronto)),
-                          stringsAsFactors = FALSE)
+Casi_multik <- data.frame(
+  K = rep(K_confronto, each = 2L),
+  caso = rep(c("alpha0", "optimal_alpha"), length(K_confronto)),
+  alpha = rep(c(0, optimal_alpha), length(K_confronto)),
+  stringsAsFactors = FALSE
+)
 Casi_multik$campo <- paste0(Casi_multik$caso, "_K", Casi_multik$K)
-Casi_multik$pannello <- paste0("K = ", Casi_multik$K, " | ",
-                               ifelse(Casi_multik$caso == "alpha0", "alpha = 0",
-                                      paste0("alpha ottimo = ", format(optimal_alpha, digits = 6))))
+
 Partizioni_multik_confronto <- partizioni[c("id_osservazione", "LAU_Code")]
 Colori_multik_confronto <- Partizioni_multik_confronto
 Abbinamento_colori_multik <- Dimensioni_multik_lista <- ARI_multik_lista <- list()
 riferimento_15 <- cutree(treeD0D1, k = 15L)
+
 for (kk in K_confronto) {
   g0 <- cutree(treeD0D1_alpha0, k = kk)
   gs <- cutree(treeD0D1, k = kk)
@@ -197,81 +223,100 @@ for (kk in K_confronto) {
     K = kk, alpha_0 = 0, optimal_alpha = optimal_alpha, n_comuni = n,
     ARI = mclust::adjustedRandIndex(g0, gs))
 }
+
 Abbinamento_colori_multik <- bind_rows(Abbinamento_colori_multik)
-Abbinamento_colori_multik$colore_hex <- unname(multi_k_palette[
-  as.character(Abbinamento_colori_multik$ramo_colore)])
+Abbinamento_colori_multik$colore_hex <- unname(multi_k_palette[as.character(Abbinamento_colori_multik$ramo_colore)])
 Dimensioni_multik <- bind_rows(Dimensioni_multik_lista)
 ARI_multik <- bind_rows(ARI_multik_lista)
 stopifnot(nrow(Casi_multik) == 28L, all(Dimensioni_multik$n_comuni > 0))
 
-
-
 dati_mappa <- Data_clusters %>% dplyr::select(id_osservazione, LAU_Code)
-stopifnot(all(dati_mappa$id_osservazione[seq_len(n)] == seq_len(n)))
 n_extra <- nrow(dati_mappa) - n
-stopifnot(n_extra == (if (milano_fuori_stima) 1L else 0L))
 for (campo in Casi_multik$campo) {
   dati_mappa[[campo]] <- c(Colori_multik_confronto[[campo]], rep(16L, n_extra))
 }
-k_pannelli_multik <- setNames(Casi_multik$K, Casi_multik$campo)
+
+k_pannelli_multik     <- setNames(Casi_multik$K, Casi_multik$campo)
 alpha_pannelli_multik <- setNames(Casi_multik$caso, Casi_multik$campo)
 n_color <- 15L + as.integer(milano_fuori_stima)
 colori <- unname(multi_k_palette[as.character(1:15)])
 if (milano_fuori_stima) colori <- c(colori, "#14212B")
 names(colori) <- as.character(seq_len(n_color))
-legenda <- paste0("R", 1:15)
-if (milano_fuori_stima) legenda <- c(legenda, "Milano fuori stima")
+
+legenda <- paste0("B", 1:15)
+if (milano_fuori_stima) legenda <- c(legenda, "Milan (excluded)")
+
 dati_mappa <- dati_mappa %>%
   pivot_longer(cols = all_of(Casi_multik$campo), names_to = "campo", values_to = "ramo") %>%
-  mutate(K_riga = factor(unname(k_pannelli_multik[campo]), levels = K_confronto,
-                         labels = paste0("K = ", K_confronto)),
-         Alpha_colonna = factor(unname(alpha_pannelli_multik[campo]),
-                                levels = c("alpha0", "optimal_alpha"), labels = c("alpha = 0", "alpha = ottimo")),
-         ramo = factor(ramo, levels = seq_len(n_color)))
-p <- ggplot(dati_mappa) +
+  mutate(
+    K_riga = factor(unname(k_pannelli_multik[campo]), levels = K_confronto, labels = paste0("K = ", K_confronto)),
+    Alpha_colonna = factor(
+      unname(alpha_pannelli_multik[campo]),
+      levels = c("alpha0", "optimal_alpha"),
+      labels = c("\u03b1 = 0 (Socio-economic only)", paste0("\u03b1* = ", format(optimal_alpha, digits = 4), " (Spatially constrained)"))
+    ),
+    ramo = factor(ramo, levels = seq_len(n_color))
+  )
+
+p_multik <- ggplot(dati_mappa) +
   geom_sf(aes(fill = ramo), linewidth = 0.025, colour = "#F5F3EF") +
   facet_grid(K_riga ~ Alpha_colonna, switch = "y") +
-  scale_fill_manual(values = colori, labels = legenda, drop = FALSE,
-                    name = "Rami di riferimento a K=15") +
-  labs(title = paste("Clustering da K=2 a K=15 -", params$area),
-       subtitle = paste("Coppie alpha=0 / alpha ottimo; alpha ottimo =", format(optimal_alpha, digits = 6)),
-       caption = "Colori riferiti all'albero alpha ottimo; ID nativi dei cluster esportati separatamente.",
-       x = "", y = "") +
-  theme_void(base_size = 10) +
-  theme(legend.position = "bottom",
-        strip.text = element_text(face = "bold", size = 10, colour = "#183746"),
-        strip.text.y.left = element_text(angle = 0),
-        strip.background = element_rect(fill = "#F0F2F3", colour = NA),
-        plot.title = element_text(face = "bold", size = 16, colour = "#183746"),
-        plot.caption = element_text(hjust = 0, colour = "#687580"),
-        plot.margin = margin(12, 12, 12, 12)) +
+  scale_fill_manual(values = colori, labels = legenda, drop = FALSE, name = "Reference Branches (K = 15)") +
+  labs(
+    title = paste("Multi-Scale Hierarchical Partitions (K = 2 to K = 15) —", area_en),
+    subtitle = paste0("Comparison between \u03b1 = 0 and optimal \u03b1* = ", format(optimal_alpha, digits = 4)),
+    caption = "Note: Colors map to the 15 main branches of the \u03b1* dendrogram; native cluster IDs are preserved in output tables."
+  ) +
+  theme_void(base_size = 10.5) +
+  theme(
+    legend.position = "bottom",
+    strip.text = element_text(face = "bold", size = 10.5, colour = "#183746"),
+    strip.text.y.left = element_text(angle = 0, margin = margin(r = 6)),
+    strip.background = element_rect(fill = "#F0F2F3", colour = NA),
+    plot.title = element_text(face = "bold", size = 15, colour = "#183746"),
+    plot.subtitle = element_text(colour = "#4A5D68", margin = margin(b = 10)),
+    plot.caption = element_text(hjust = 0, colour = "#687580", size = 9, margin = margin(t = 8)),
+    plot.margin = margin(12, 12, 12, 12)
+  ) +
   guides(fill = guide_legend(nrow = 2, byrow = TRUE))
+
 ggsave(file.path(output_dir, "Mappe_alpha0_alphaottimo_K2_K15.png"),
-       p, width = 12, height = 48, dpi = 170, bg = "white")
-ggsave(file.path(output_dir, "Mappe_alpha0_alphaottimo_K2_K15.pdf"),
-       p, width = 12, height = 48)
+       p_multik, width = 11, height = 42, dpi = 200, bg = "white")
 
-
-
-# Normalized Variables Map
+# ==============================================================================
+# Plot 2C: Normalized Suspended Sector Variables Map
+# ==============================================================================
 variabili_sei <- c("Local_Units_Industry_Suspended", "Value_Added_Industry_Suspended",
                    "Employed_Industry_Suspended", "Local_Units_Services_Suspended",
                    "Value_Added_Services_Suspended", "Employed_Services_Suspended")
-etichette_sei <- c("Industry: local units suspended", "Industry: value added of local units suspended",
-                   "Industry: employed persons suspended", "Services: local units suspended",
-                   "Services: value added of local units suspended", "Services: employed persons suspended")
+etichette_sei <- c("Industry: Suspended Local Units", "Industry: Suspended Value Added",
+                   "Industry: Suspended Employment", "Services: Suspended Local Units",
+                   "Services: Suspended Value Added", "Services: Suspended Employment")
 colori_continui <- c("#EDF2F3", "#8FB4C1", "#2D607A")
-tema_originale <- theme_bw(base_size = 11) +
-  theme(plot.title = element_text(face = "bold", colour = "#183746"),
-        plot.subtitle = element_text(colour = "#596772"),
-        legend.position = "bottom")
-dati_norm <- DPCM_red2 %>% dplyr::select(all_of(variabili_sei)) %>%
-  mutate(across(is.numeric, function(x) x / max(x, na.rm = TRUE))) %>%
+
+dati_norm <- DPCM_red2 %>%
+  dplyr::select(all_of(variabili_sei)) %>%
+  mutate(across(where(is.numeric), function(x) x / max(x, na.rm = TRUE))) %>%
   pivot_longer(cols = all_of(variabili_sei), names_to = "Vars", values_to = "Values") %>%
   mutate(Vars = factor(Vars, levels = variabili_sei, labels = etichette_sei, ordered = TRUE))
-p_norm <- ggplot(dati_norm) + geom_sf(aes(fill = Values), colour = NA) +
-  scale_fill_gradientn(colours = colori_continui) + facet_wrap(~ Vars, nrow = 2, ncol = 3) +
-  labs(title = "Normalized DPCM-related variables by industry and services",
-       subtitle = paste(params$area, "- normalizzazione per il massimo solo nel grafico"), x = "", y = "") + tema_originale
 
-ggsave(file.path(output_dir, "NormVariablesD0.png"), p_norm, width = 1800/150, height = 1200/150, dpi = 150, bg = "white")
+p_norm <- ggplot(dati_norm) +
+  geom_sf(aes(fill = Values), colour = NA) +
+  scale_fill_gradientn(colours = colori_continui, name = "Normalized Value [0, 1]") +
+  facet_wrap(~ Vars, nrow = 2, ncol = 3) +
+  labs(
+    title = paste("Spatial Distribution of Normalized Lockdown Fragility Indicators —", area_en),
+    subtitle = "Suspended economic activities rescaled to [0, 1] by variable maximum for visualization"
+  ) +
+  theme_void(base_size = 11) +
+  theme(
+    legend.position = "bottom",
+    legend.key.width = unit(1.5, "cm"),
+    strip.text = element_text(face = "bold", colour = "#183746", size = 10, margin = margin(b = 4)),
+    plot.title = element_text(face = "bold", colour = "#183746", size = 14),
+    plot.subtitle = element_text(colour = "#4A5D68", margin = margin(b = 10)),
+    plot.margin = margin(12, 12, 12, 12)
+  )
+
+ggsave(file.path(output_dir, "NormVariablesD0.png"),
+       p_norm, width = 12, height = 7.5, dpi = 300, bg = "white")

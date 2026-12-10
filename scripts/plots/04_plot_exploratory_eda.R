@@ -1,134 +1,113 @@
-# Translate area parameter for English publication titles
-area_en <- ifelse(params$area == "Lombardia", "Lombardy",
-                  ifelse(params$area == "Italia", "Italy", params$area))
+fig_dir   <- if (exists("figures_path")) figures_path else file.path(output_path, "figures")
+dir.create(fig_dir, recursive = TRUE, showWarnings = FALSE)
 
-# ==============================================================================
-# Plot 4A: Pairwise Linear Correlation Matrix
-# ==============================================================================
-corr_df <- CData[, -c(1:6)] %>%
-  sf::st_drop_geometry() %>%
-  cor(use = "pairwise.complete.obs") %>%
-  reshape2::melt(na.rm = TRUE) %>%
-  rename(Var1 = Var1, Var2 = Var2, r = value) %>%
-  mutate(
-    Label1 = gsub("_", " ", as.character(Var1)),
-    Label2 = gsub("_", " ", as.character(Var2)),
-    Label1 = factor(Label1, levels = unique(Label1)),
-    Label2 = factor(Label2, levels = unique(Label2))
-  )
+area_code <- params$area
+area_en   <- switch(area_code, "Lombardia" = "Lombardy", "Italia" = "Italy", area_code)
 
-p_corr <- ggplot(corr_df, aes(x = Label2, y = Label1, fill = r)) +
-  geom_tile(colour = "white", linewidth = 0.5) +
-  coord_fixed() +
-  geom_text(aes(label = sprintf("%.2f", r),
-                colour = ifelse(abs(r) > 0.65, "white", "#243746")), size = 2.8) +
-  scale_colour_identity() +
-  scale_fill_gradient2(low = "#B97572", mid = "#F3F2EF", high = "#365F7C",
-                       midpoint = 0, limits = c(-1, 1), name = "Correlation (r)") +
-  labs(
-    title = paste("Linear Correlation Among Lockdown Fragility Variables —", area_en),
-    subtitle = "Pairwise Pearson correlation coefficients across standardized clustering indicators",
-    x = NULL, y = NULL
-  ) +
-  theme_minimal(base_size = 10.5) +
-  theme(
-    axis.text.x = element_text(angle = 45, hjust = 1, colour = "#183746"),
-    axis.text.y = element_text(colour = "#183746"),
-    panel.grid = element_blank(),
-    legend.position = "right",
-    plot.title = element_text(face = "bold", colour = "#183746", size = 13),
-    plot.subtitle = element_text(colour = "#4A5D68", margin = margin(b = 10))
-  )
+variabili_sei <- c(
+  "Local_Units_Industry_Suspended", "Value_Added_Industry_Suspended",
+  "Employed_Industry_Suspended",    "Local_Units_Services_Suspended",
+  "Value_Added_Services_Suspended", "Employed_Services_Suspended"
+)
 
-ggsave(file.path(output_dir, "CorrMat.png"),
-       p_corr, width = 11, height = 9.5, dpi = 300, bg = "white")
+etichette_sei <- c(
+  "Industry: Local units suspended", "Industry: Value added suspended",
+  "Industry: Employed persons suspended", "Services: Local units suspended",
+  "Services: Value added suspended", "Services: Employed persons suspended"
+)
 
-# ==============================================================================
-# Plot 4B: Ordered Dissimilarity Matrix Heatmaps (D0 and D1)
-# ==============================================================================
-f1 <- factoextra::fviz_dist(
-  DMat,
-  gradient = list(low = "#EDF2F3", mid = "#8FB4C1", high = "#183746"),
-  show_labels = FALSE
-) +
-  labs(
-    title = paste("Socio-Economic Dissimilarity Matrix (D0) —", area_en),
-    subtitle = "Ordered pairwise Euclidean distances across standardized variables",
-    fill = "Euclidean\nDistance"
-  ) +
-  theme(
-    plot.title = element_text(face = "bold", colour = "#183746", size = 13),
-    plot.subtitle = element_text(colour = "#4A5D68")
-  )
+seq_palette <- c("#EDF2F3", "#8FB4C1", "#365F7C")
 
-ggsave(file.path(output_dir, "D0_mat.png"),
-       f1, width = 9, height = 8, dpi = 300, bg = "white")
+if (area_code == "Lombardia") {
+  lon_breaks <- 9:11; lat_breaks <- seq(45, 46.5, 0.5)
+  draw_borders <- TRUE; fig_w <- 11; fig_h <- 7.2
+} else {
+  lon_breaks <- c(8, 12, 16); lat_breaks <- c(38, 42, 46)
+  draw_borders <- FALSE; fig_w <- 9.5; fig_h <- 8.2
+}
 
-f2 <- factoextra::fviz_dist(
-  DMat_geo,
-  gradient = list(low = "#EDF2F3", mid = "#8FB4C1", high = "#183746"),
-  show_labels = FALSE
-) +
-  labs(
-    title = paste("Spatial Dissimilarity Matrix (D1) —", area_en),
-    subtitle = "Ordered pairwise WGS84 ellipsoidal geodesic distances between centroids",
-    fill = "Geodesic\nDistance (m)"
-  ) +
-  theme(
-    plot.title = element_text(face = "bold", colour = "#183746", size = 13),
-    plot.subtitle = element_text(colour = "#4A5D68")
-  )
+save_eda_figure <- function(p, name, width = fig_w, height = fig_h) {
+  ggsave(file.path(fig_dir, paste0(name, ".pdf")), p, width = width, height = height, device = cairo_pdf)
+  ggsave(file.path(fig_dir, paste0(name, ".png")), p, width = width, height = height, dpi = 300, bg = "white")
+}
 
-ggsave(file.path(output_dir, "D1_mat.png"),
-       f2, width = 9, height = 8, dpi = 300, bg = "white")
+eda_map_theme <- function() {
+  theme_bw(base_size = 11) +
+    theme(panel.grid.minor = element_blank(),
+          strip.text       = element_text(size = 10.5, face = "bold", colour = "#243746"),
+          axis.text        = element_text(size = 9.5),
+          axis.title       = element_text(size = 10.5),
+          legend.position  = "bottom",
+          legend.title     = element_text(size = 10.5, vjust = 0.8),
+          legend.text      = element_text(size = 9.5),
+          panel.spacing    = grid::unit(0.8, "lines"))
+}
 
-# ==============================================================================
-# Plot 4C: Spatial Distribution of Average Municipal Distances
-# ==============================================================================
-colori_continui <- c("#EDF2F3", "#8FB4C1", "#2D607A")
+plot_norm_variables <- function(sf_data, filename) {
+  dati_norm <- sf_data %>%
+    dplyr::select(all_of(variabili_sei)) %>%
+    mutate(across(where(is.numeric), ~ .x / max(.x, na.rm = TRUE))) %>%
+    pivot_longer(cols = all_of(variabili_sei), names_to = "Vars", values_to = "Values") %>%
+    mutate(Vars = factor(Vars, levels = variabili_sei, labels = etichette_sei, ordered = TRUE))
+  
+  p <- ggplot(dati_norm) +
+    geom_sf(aes(fill = Values),
+            linewidth = if (draw_borders) 0.035 else 0,
+            colour    = if (draw_borders) "#F5F3EF" else NA) +
+    facet_wrap(~ Vars, nrow = 2, ncol = 3) +
+    scale_fill_gradientn(colours = seq_palette, limits = c(0, 1), name = "Normalized value [0, 1]") +
+    scale_x_continuous(breaks = lon_breaks) +
+    scale_y_continuous(breaks = lat_breaks) +
+    labs(x = "Longitude", y = "Latitude") +
+    eda_map_theme() +
+    theme(legend.key.width = grid::unit(1.6, "cm"))
+  
+  save_eda_figure(p, filename)
+}
 
-p_avg0 <- ggplot(DPCM_red2) +
-  geom_sf(aes(fill = AvgDist_D0), colour = NA) +
-  scale_fill_gradientn(
-    colours = colori_continui,
-    name = "Mean Euclidean Distance",
-    labels = scales::label_number(accuracy = 0.1)
-  ) +
-  labs(
-    title = paste("Mean Socio-Economic Dissimilarity (D0) —", area_en),
-    subtitle = "Average standardized Euclidean distance from each municipality to all others"
-  ) +
-  theme_void(base_size = 11) +
-  theme(
-    legend.position = "bottom",
-    legend.key.width = unit(1.5, "cm"),
-    plot.title = element_text(face = "bold", colour = "#183746", size = 13.5),
-    plot.subtitle = element_text(colour = "#4A5D68", margin = margin(b = 8)),
-    plot.margin = margin(12, 12, 12, 12)
-  )
+plot_double_norm_variables <- function(sf_data, filename) {
+  dati_double <- sf_data %>%
+    dplyr::select(Area_km2, all_of(variabili_sei)) %>%
+    mutate(across(all_of(variabili_sei), ~ .x / Area_km2)) %>%
+    dplyr::select(-Area_km2) %>%
+    mutate(across(
+      all_of(variabili_sei),
+      ~ (.x - median(.x, na.rm = TRUE)) /
+        (quantile(.x, 0.75, na.rm = TRUE) - quantile(.x, 0.25, na.rm = TRUE))
+    )) %>%
+    pivot_longer(cols = all_of(variabili_sei), names_to = "Vars", values_to = "Values") %>%
+    mutate(Vars = factor(Vars, levels = variabili_sei, labels = etichette_sei, ordered = TRUE))
+  
+  q_breaks <- unique(round(unname(quantile(dati_double$Values, probs = seq(0.1, 1, by = 0.03), na.rm = TRUE)), 2))
+  q_limits <- c(min(q_breaks), max(q_breaks))
+  
+  p <- ggplot(dati_double) +
+    geom_sf(aes(fill = Values),
+            linewidth = if (draw_borders) 0.035 else 0,
+            colour    = if (draw_borders) "#F5F3EF" else NA) +
+    facet_wrap(~ Vars, nrow = 2, ncol = 3) +
+    scale_fill_stepsn(
+      colours = colorRampPalette(seq_palette)(length(q_breaks)),
+      breaks  = q_breaks[seq(1, length(q_breaks), by = 4)],
+      limits  = q_limits,
+      values  = scales::rescale(q_breaks, from = q_limits),
+      oob     = scales::squish,
+      name    = "Double-normalized value (IQR scale)"
+    ) +
+    scale_x_continuous(breaks = lon_breaks) +
+    scale_y_continuous(breaks = lat_breaks) +
+    labs(x = "Longitude", y = "Latitude") +
+    eda_map_theme() +
+    theme(legend.key.width = grid::unit(1.8, "cm"))
+  
+  save_eda_figure(p, filename)
+}
 
-ggsave(file.path(output_dir, "AvgDist_D0.png"),
-       p_avg0, width = 10, height = 7.5, dpi = 300, bg = "white")
+plot_norm_variables(DPCM_red2, paste0("NormVariablesD0_", area_en, "2"))
+plot_double_norm_variables(DPCM_red2, paste0("DoubleNormVariablesD0_", area_en, "2"))
 
-p_avg1 <- ggplot(DPCM_red2) +
-  geom_sf(aes(fill = AvgDist_D1), colour = NA) +
-  scale_fill_gradientn(
-    colours = colori_continui,
-    name = "Mean Geodesic Distance (m)",
-    labels = scales::label_comma()
-  ) +
-  labs(
-    title = paste("Mean Geographical Distance (D1) —", area_en),
-    subtitle = "Average WGS84 ellipsoidal geodesic distance between municipal centroids"
-  ) +
-  theme_void(base_size = 11) +
-  theme(
-    legend.position = "bottom",
-    legend.key.width = unit(1.5, "cm"),
-    plot.title = element_text(face = "bold", colour = "#183746", size = 13.5),
-    plot.subtitle = element_text(colour = "#4A5D68", margin = margin(b = 8)),
-    plot.margin = margin(12, 12, 12, 12)
-  )
-
-ggsave(file.path(output_dir, "AvgDist_D1.png"),
-       p_avg1, width = 10, height = 7.5, dpi = 300, bg = "white")
+if (area_code == "Lombardia") {
+  source(file.path(base_path,"resources",  "scripts", "revision_analyses_new", "revision_helpers.R"))
+  sf_lombardy_milan <- prepare_area(base_path, "Lombardia", include_milan = TRUE)$sf
+  plot_norm_variables(sf_lombardy_milan, "NormVariablesD0_Milano2")
+}
